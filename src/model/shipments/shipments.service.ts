@@ -42,18 +42,21 @@ export class ShipmentsService {
         .getOrThrow<string>('RAJAONGKIR_BASE_URL')
         .replace(/\/$/, '');
       const { data } = await firstValueFrom(
-        this.httpService.get(base + '/destination/domestic-destination', {
-          params: { search: q, limit: 20, offset: 0 },
-          headers: {
-            key: this.configService.getOrThrow<string>('RAJAONGKIR_API_KEY'),
+        this.httpService.get<{ meta?: { code?: number }; data?: unknown }>(
+          base + '/destination/domestic-destination',
+          {
+            params: { search: q, limit: 20, offset: 0 },
+            headers: {
+              key: this.configService.getOrThrow<string>('RAJAONGKIR_API_KEY'),
+            },
+            timeout: 5000,
+            maxRedirects: 0,
           },
-          timeout: 5000,
-          maxRedirects: 0,
-        }),
+        ),
       );
       if (data?.meta?.code !== 200 || !Array.isArray(data?.data))
         throw new Error('Invalid provider response');
-      return { data: data.data };
+      return { data: data.data as unknown[] };
     } catch {
       throw new InternalServerErrorException(
         'Shipping destination search unavailable',

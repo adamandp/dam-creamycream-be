@@ -60,7 +60,7 @@ describe('Swagger reverse proxy routing', () => {
         .get('/swagger/json')
         .auth('fixture', 'fixture-password')
         .expect(200);
-      expect(spec.body.servers[0].url).toBe('../');
+      expect(spec.body as unknown).toMatchObject({ servers: [{ url: '../' }] });
       await http.get('/docs-yaml').expect(401);
     } finally {
       await app.close();

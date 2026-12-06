@@ -3,7 +3,7 @@ import type { ThrottlerStorage } from '@nestjs/throttler';
 import { RedisService } from './redis.service';
 
 export class RedisThrottlerStorage implements ThrottlerStorage {
-  constructor(private readonly redis: RedisService) {}
+  constructor(private readonly redis: Pick<RedisService, 'eval'>) {}
   async increment(
     key: string,
     ttl: number,

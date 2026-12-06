@@ -87,5 +87,4 @@ export class UserVouchersService {
       .findMany({ where: { voucherId: id } })
       .then((data) => ({ message: Messages.get(this.name), data }));
   }
-
 }

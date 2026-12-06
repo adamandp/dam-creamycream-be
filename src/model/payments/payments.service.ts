@@ -149,7 +149,7 @@ export class PaymentsService {
       if (body !== undefined) headers['Content-Type'] = 'application/json';
     }
     try {
-      const response = await axios.request({
+      const response = await axios.request<{ data?: unknown }>({
         method,
         url: base + path,
         headers,

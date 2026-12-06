@@ -20,7 +20,7 @@ export class HealthService {
 
   healthCheck(): Promise<HealthCheckResult> {
     return this.health.check([
-      async () => ({ application: { status: 'up' } }),
+      () => Promise.resolve({ application: { status: 'up' as const } }),
       () => this.prismaHealth.pingCheck('db', this.prisma, { timeout: 5000 }),
       async () => ({
         redis: { status: (await this.redis.ping()) === 'PONG' ? 'up' : 'down' },

@@ -12,7 +12,10 @@ export class CommonFilter implements ExceptionFilter {
 
   catch(exception: PrismaClientKnownRequestError, host: ArgumentsHost): void {
     const res = host.switchToHttp().getResponse<Response>();
-    const model = startCase(String(exception.meta?.modelName ?? 'Record'));
+    const modelName = exception.meta?.modelName;
+    const model = startCase(
+      typeof modelName === 'string' ? modelName : 'Record',
+    );
     if (exception.code === 'P2002') {
       res.status(409).json({
         statusCode: 409,

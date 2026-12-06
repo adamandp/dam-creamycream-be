@@ -146,16 +146,18 @@ export function buildOpenApiDocument(app: INestApplication) {
   for (const module of app.get(ModulesContainer).values()) {
     for (const { metatype } of module.controllers.values()) {
       if (!metatype) continue;
-      const base = Reflect.getMetadata(PATH_METADATA, metatype);
+      const base: unknown = Reflect.getMetadata(PATH_METADATA, metatype);
       for (const name of Object.getOwnPropertyNames(metatype.prototype)) {
-        const handler = metatype.prototype[name];
+        const prototype = metatype.prototype as Record<string, unknown>;
+        const handler = prototype[name];
         if (typeof handler !== 'function') continue;
-        const route = Reflect.getMetadata(PATH_METADATA, handler);
-        const method = Reflect.getMetadata(METHOD_METADATA, handler);
+        const route: unknown = Reflect.getMetadata(PATH_METADATA, handler);
+        const method: unknown = Reflect.getMetadata(METHOD_METADATA, handler);
         if (
           typeof base !== 'string' ||
           typeof route !== 'string' ||
-          method === undefined
+          typeof method !== 'number' ||
+          !RequestMethod[method]
         )
           continue;
         const path =
@@ -169,12 +171,16 @@ export function buildOpenApiDocument(app: INestApplication) {
         const op =
           doc.paths[path]?.[RequestMethod[method].toLowerCase() as 'get'];
         if (!op) continue;
-        const pub =
+        const pub: unknown =
           Reflect.getMetadata(PUBLIC, handler) ??
           Reflect.getMetadata(PUBLIC, metatype);
-        const roles =
+        const roles: unknown =
           Reflect.getMetadata(ROLES, handler) ??
           Reflect.getMetadata(ROLES, metatype) ??
+          [];
+        const permissions: unknown =
+          Reflect.getMetadata(PERMISSIONS, handler) ??
+          Reflect.getMetadata(PERMISSIONS, metatype) ??
           [];
         const webhook = path === '/payments/webhook';
         const qstash = [
@@ -190,11 +196,7 @@ export function buildOpenApiDocument(app: INestApplication) {
               : [{ accessToken: [] }];
         Object.assign(op, {
           'x-required-roles': pub ? [] : roles,
-          'x-required-permissions': pub
-            ? []
-            : (Reflect.getMetadata(PERMISSIONS, handler) ??
-              Reflect.getMetadata(PERMISSIONS, metatype) ??
-              []),
+          'x-required-permissions': pub ? [] : permissions,
         });
         if (!pub) {
           op.responses['401'] ??= {

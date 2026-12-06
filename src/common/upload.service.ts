@@ -44,7 +44,7 @@ export class UploadService {
   async deleteImage(publicId: string): Promise<void> {
     try {
       await cloudinary.uploader.destroy(publicId);
-    } catch (error) {
+    } catch {
       const message = `❌ Failed to delete image "${publicId}" from Cloudinary.`;
       this.logger.error(message);
       throw new BadRequestException(message);

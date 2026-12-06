@@ -5,6 +5,7 @@ import {
   Injectable,
   SetMetadata,
 } from '@nestjs/common';
+import type { Response } from 'express';
 import { Reflector } from '@nestjs/core';
 import { RedisService } from '../common/redis/redis.service';
 import { RedisThrottlerStorage } from '../common/redis/redis-throttler.storage';
@@ -39,7 +40,7 @@ export class UserRateLimitGuard implements CanActivate {
     if (result.isBlocked) {
       ctx
         .switchToHttp()
-        .getResponse()
+        .getResponse<Response>()
         .setHeader('Retry-After', String(result.timeToBlockExpire));
       throw new HttpException('Too many requests', 429);
     }

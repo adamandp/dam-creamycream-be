@@ -11,15 +11,13 @@ describe('Customer shipping quote', () => {
         findFirst: jest.fn().mockResolvedValue({ destinationId: 123 }),
       },
       cartItem: {
-        findMany: jest
-          .fn()
-          .mockResolvedValue([
-            {
-              productId,
-              quantity: 2,
-              products: { isActive: true, weightGrams: 250 },
-            },
-          ]),
+        findMany: jest.fn().mockResolvedValue([
+          {
+            productId,
+            quantity: 2,
+            products: { isActive: true, weightGrams: 250 },
+          },
+        ]),
       },
       product: { findMany: jest.fn().mockResolvedValue([]) },
       userVoucher: { findMany: jest.fn().mockResolvedValue([]) },

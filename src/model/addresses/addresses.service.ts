@@ -115,9 +115,8 @@ export class AddressesService {
     body: UpdateAddressDto,
     actor: JwtPayload,
   ): Promise<WebResponse> {
-    const { userId: _ignored, ...changes } = body as UpdateAddressDto & {
-      userId?: string;
-    };
+    const changes: UpdateAddressDto & { userId?: string } = { ...body };
+    delete changes.userId;
     return this.prisma.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${'address:' + actor.sub},0))::text`;
       const existing = await tx.address.findUniqueOrThrow({

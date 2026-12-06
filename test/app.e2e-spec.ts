@@ -1,14 +1,54 @@
 import { Test } from '@nestjs/testing';
 import { NestExpressApplication } from '@nestjs/platform-express';
-import { generateKeyPairSync, randomUUID, createHmac, createHash } from 'node:crypto';
+import {
+  generateKeyPairSync,
+  randomUUID,
+  createHmac,
+  createHash,
+} from 'node:crypto';
 import { JwtService } from '@nestjs/jwt';
-import request from 'supertest';
-import axios from 'axios';
+import request, {
+  type Test as HttpTest,
+  type Response as HttpResponse,
+} from 'supertest';
+import type { OpenAPIObject } from '@nestjs/swagger';
+import axios, { type AxiosRequestConfig } from 'axios';
 import { PrismaService } from '../src/common/prisma/prisma.service';
 import { AppModule } from '../src/app.module';
 import { configureApp } from '../src/config/app.config';
 import { PaymentsService } from '../src/model/payments/payments.service';
 import { buildOpenApiDocument } from '../src/config/openapi.config';
+
+type CheckoutBody = {
+  order: { addressId: string; voucherIds?: string[]; userId?: string };
+  orderItems: { productId: string; quantity: number }[];
+  shipment: { courier: string; service: string; cost?: number };
+};
+type PaymentResponse = {
+  id: string;
+  amount: number;
+  status: string;
+  orderId: string;
+  finalPrice: number;
+};
+function dataOf(response: HttpResponse): PaymentResponse {
+  return (response.body as { data: PaymentResponse }).data;
+}
+type Doc = OpenAPIObject & {
+  paths: Record<
+    string,
+    {
+      post?: {
+        security?: unknown;
+        parameters?: unknown;
+        'x-required-roles'?: unknown;
+      };
+    }
+  >;
+};
+function specOf(response: HttpResponse) {
+  return response.body as Doc;
+}
 
 describe('Checkout/payment HTTP pipeline (isolated services)', () => {
   let app: NestExpressApplication, db: PrismaService;
@@ -39,6 +79,8 @@ describe('Checkout/payment HTTP pipeline (isolated services)', () => {
     }
   >();
   const jwt = new JwtService();
+  let paymentRequests: jest.SpiedFunction<typeof axios.request>;
+  let shippingRequests: jest.SpiedFunction<typeof axios.post>;
   const token = (sub = customer, role = 'CUSTOMER') => {
     const now = Math.floor(Date.now() / 1000);
     return jwt.sign(
@@ -66,14 +108,13 @@ describe('Checkout/payment HTTP pipeline (isolated services)', () => {
     cartId: string,
     voucherId: string,
     orderId: string;
-  let providerStatus = 'PENDING';
-  const transactionId = randomUUID();
+  const providerStatus = 'PENDING';
   const key = randomUUID();
   let testIp = 1;
   beforeEach(() => {
     testIp++;
   });
-  const auth = (r: any, sub = customer, role = 'CUSTOMER') =>
+  const auth = (r: HttpTest, sub = customer, role = 'CUSTOMER') =>
     r
       .set('X-Forwarded-For', '192.0.2.' + testIp)
       .set('Authorization', 'Bearer ' + token(sub, role));
@@ -82,7 +123,7 @@ describe('Checkout/payment HTTP pipeline (isolated services)', () => {
     orderItems: [{ productId, quantity: 2 }],
     shipment: { courier: 'jne', service: 'REG', cost: 1 },
   });
-  const checkout = (id = key, body = payload()) =>
+  const checkout = (id = key, body: CheckoutBody = payload()) =>
     auth(request(app.getHttpServer()).post('/orders/checkout'))
       .set('Idempotency-Key', id)
       .send(body);
@@ -121,47 +162,60 @@ describe('Checkout/payment HTTP pipeline (isolated services)', () => {
       PUBLIC_BASE_URL: 'https://store.example.com/core-service',
       LOG_LEVEL: 'silent',
     });
-    jest.spyOn(axios, 'post').mockResolvedValue({data:{data:[{code:'jne',service:'REG',cost:10000,etd:'2-3'}]}});
-    jest.spyOn(axios, 'request').mockImplementation(async (config: any) => {
-      const url = new URL(config.url);
-      if (url.pathname === '/payments' && config.method === 'POST') {
-        const body = JSON.parse(config.data);
-        expect(config.headers['X-Internal-Signature']).toMatch(
-          /^[a-f0-9]{64}$/,
-        );
-        expect(config.headers['Idempotency-Key']).toBeDefined();
-        const existing = remoteByOrder.get(body.referenceId);
-        if (existing) return { status: 200, data: { data: existing } };
-        const remote = {
-          id: randomUUID(),
-          referenceId: body.referenceId,
-          amount: body.amount,
-          paymentMethod: body.paymentMethod,
-          currency: 'IDR',
-          status: providerStatus,
-          updatedAt: new Date().toISOString(),
-          transactionId: randomUUID(),
-          paymentInstructions: { qr: 'fixture' },
-        };
-        remoteByOrder.set(body.referenceId, remote);
-        return { status: 200, data: { data: remote } };
-      }
-      if (url.pathname === '/payments' && config.method === 'GET')
-        return {
-          status: 200,
-          data: {
-            data: [...remoteByOrder.values()].filter(
-              (p) => p.referenceId === url.searchParams.get('referenceId'),
-            ),
-          },
-        };
-      const id = url.pathname.split('/')[2];
-      const remote = [...remoteByOrder.values()].find((p) => p.id === id);
-      if (!remote) return { status: 404, data: {} };
-      if (url.pathname.endsWith('/cancel')) remote.status = 'CANCELLED';
-      remote.updatedAt = new Date().toISOString();
-      return { status: 200, data: { data: remote } };
+    shippingRequests = jest.spyOn(axios, 'post').mockResolvedValue({
+      data: {
+        data: [{ code: 'jne', service: 'REG', cost: 10000, etd: '2-3' }],
+      },
     });
+    paymentRequests = jest
+      .spyOn(axios, 'request')
+      .mockImplementation((config: AxiosRequestConfig) => {
+        const url = new URL(config.url ?? '');
+        if (url.pathname === '/payments' && config.method === 'POST') {
+          if (typeof config.data !== 'string')
+            throw new Error('Expected JSON payment request');
+          const body = JSON.parse(config.data) as {
+            referenceId: string;
+            amount: number;
+            paymentMethod: string;
+          };
+          expect(config.headers?.['X-Internal-Signature']).toMatch(
+            /^[a-f0-9]{64}$/,
+          );
+          expect(config.headers?.['Idempotency-Key']).toBeDefined();
+          const existing = remoteByOrder.get(body.referenceId);
+          if (existing)
+            return Promise.resolve({ status: 200, data: { data: existing } });
+          const remote = {
+            id: randomUUID(),
+            referenceId: body.referenceId,
+            amount: body.amount,
+            paymentMethod: body.paymentMethod,
+            currency: 'IDR',
+            status: providerStatus,
+            updatedAt: new Date().toISOString(),
+            transactionId: randomUUID(),
+            paymentInstructions: { qr: 'fixture' },
+          };
+          remoteByOrder.set(body.referenceId, remote);
+          return Promise.resolve({ status: 200, data: { data: remote } });
+        }
+        if (url.pathname === '/payments' && config.method === 'GET')
+          return Promise.resolve({
+            status: 200,
+            data: {
+              data: [...remoteByOrder.values()].filter(
+                (p) => p.referenceId === url.searchParams.get('referenceId'),
+              ),
+            },
+          });
+        const id = url.pathname.split('/')[2];
+        const remote = [...remoteByOrder.values()].find((p) => p.id === id);
+        if (!remote) return Promise.resolve({ status: 404, data: {} });
+        if (url.pathname.endsWith('/cancel')) remote.status = 'CANCELLED';
+        remote.updatedAt = new Date().toISOString();
+        return Promise.resolve({ status: 200, data: { data: remote } });
+      });
     const module = await Test.createTestingModule({
       imports: [AppModule],
     }).compile();
@@ -257,25 +311,33 @@ describe('Checkout/payment HTTP pipeline (isolated services)', () => {
     const r = await request(app.getHttpServer())
       .get('/swagger/json')
       .expect(200);
-    expect(r.body.paths['/orders/checkout'].post.security).toEqual([
+    const spec = specOf(r);
+    expect(spec.paths['/orders/checkout']?.post?.security).toEqual([
       { accessToken: [] },
     ]);
-    expect(r.body.paths['/orders/checkout'].post['x-required-roles']).toEqual([
+    expect(spec.paths['/orders/checkout']?.post?.['x-required-roles']).toEqual([
       'CUSTOMER',
     ]);
-    expect(r.body.paths['/orders/checkout'].post.parameters).toEqual(
+    expect(spec.paths['/orders/checkout']?.post?.parameters).toEqual(
       expect.arrayContaining([
         expect.objectContaining({ name: 'Idempotency-Key', required: true }),
       ]),
     );
-    expect(r.body.paths['/payments/webhook'].post.security).toEqual([{ paymentWebhookSignature: [] }]);
+    expect(spec.paths['/payments/webhook']?.post?.security).toEqual([{ paymentWebhookSignature: [] }]);
     for (const path of ['/payments/expire-checkout', '/payments/reconcile']) {
-      expect(r.body.paths[path].post.parameters).toEqual(expect.arrayContaining([expect.objectContaining({ name: 'Upstash-Signature', required: true })]));
+      expect(spec.paths[path]?.post?.parameters).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            name: 'Upstash-Signature',
+            required: true,
+          }),
+        ]),
+      );
     }
-    expect(r.body.components.schemas.CheckOutDto).toBeDefined();
+    expect(spec.components?.schemas?.CheckOutDto).toBeDefined();
     expect(
-      Object.values(r.body.paths).reduce(
-        (n: number, path: any) => n + Object.keys(path).length,
+      Object.values(spec.paths).reduce(
+        (n: number, path) => n + Object.keys(path).length,
         0,
       ),
     ).toBe(96);
@@ -292,11 +354,17 @@ describe('Checkout/payment HTTP pipeline (isolated services)', () => {
   });
   it('creates server-priced order, reserves stock, and replays idempotently', async () => {
     const r = await checkout().expect(201);
-    orderId = r.body.data.orderId;
-    expect(r.body.data.finalPrice).toBe(20000);
-    expect((axios.post as jest.Mock).mock.calls.some(([,body])=>new URLSearchParams(body).get("weight")==="500")).toBe(true);
+    orderId = dataOf(r).orderId;
+    expect(dataOf(r).finalPrice).toBe(20000);
+    expect(
+      shippingRequests.mock.calls.some(
+        ([, body]) =>
+          typeof body === 'string' &&
+          new URLSearchParams(body).get('weight') === '500',
+      ),
+    ).toBe(true);
     const replay = await checkout().expect(201);
-    expect(replay.body.data.orderId).toBe(orderId);
+    expect(dataOf(replay).orderId).toBe(orderId);
     await checkout(key, {
       ...payload(),
       orderItems: [{ productId, quantity: 1 }],
@@ -338,14 +406,15 @@ describe('Checkout/payment HTTP pipeline (isolated services)', () => {
     )
       .send(paymentInput)
       .expect(201);
-    expect(again.body.data.id).toBe(r.body.data.id);
-    expect(r.body.data.amount).toBe(20000);
-    const calls = (axios.request as jest.Mock).mock.calls.filter(
-      ([c]) => c.method === 'POST' && new URL(c.url).pathname === '/payments',
+    expect(dataOf(again).id).toBe(dataOf(r).id);
+    expect(dataOf(r).amount).toBe(20000);
+    const calls = paymentRequests.mock.calls.filter(
+      ([c]) =>
+        c.method === 'POST' && new URL(c.url ?? '').pathname === '/payments',
     );
     expect(calls).toHaveLength(2);
-    expect(calls[0][0].headers['Idempotency-Key']).toBe(
-      calls[1][0].headers['Idempotency-Key'],
+    expect(calls[0][0].headers?.['Idempotency-Key']).toBe(
+      calls[1][0].headers?.['Idempotency-Key'],
     );
     await auth(
       request(app.getHttpServer()).post('/payments/' + orderId + '/start'),
@@ -353,7 +422,7 @@ describe('Checkout/payment HTTP pipeline (isolated services)', () => {
       .send({ ...paymentInput, paymentMethod: 'BCA_VA' })
       .expect(409);
   });
-  const callback = (data: any, valid = true) => {
+  const callback = (data: unknown, valid = true) => {
     const eventId = randomUUID(),
       ts = Math.floor(Date.now() / 1000).toString();
     const body = JSON.stringify({
@@ -399,8 +468,8 @@ describe('Checkout/payment HTTP pipeline (isolated services)', () => {
       ...payload(),
       order: { addressId },
       orderItems: [{ productId, quantity: 1 }],
-    } as any).expect(201);
-    const id = r.body.data.orderId;
+    }).expect(201);
+    const id = dataOf(r).orderId;
     await auth(
       request(app.getHttpServer()).post('/payments/' + id + '/cancel'),
     ).expect(200);
@@ -463,7 +532,7 @@ describe('Checkout/payment HTTP pipeline (isolated services)', () => {
     const f = await fixture();
     const ids: string[] = [];
     for (let i = 0; i < 3; i++)
-      ids.push((await f.send().expect(201)).body.data.orderId);
+      ids.push(dataOf(await f.send().expect(201)).orderId);
     await f.send().expect(409);
     const past = new Date(Date.now() - 1000);
     await db.payment.update({
@@ -486,16 +555,24 @@ describe('Checkout/payment HTTP pipeline (isolated services)', () => {
   });
   it('authenticates delayed checkout expiration and releases exactly once', async () => {
     const f = await fixture();
-    const orderId = (await f.send().expect(201)).body.data.orderId;
+    const orderId = dataOf(await f.send().expect(201)).orderId;
     const raw = JSON.stringify({ orderId });
     const now = Math.floor(Date.now() / 1000);
-    const signature = jwt.sign({
-      iss: 'Upstash', sub: process.env.PUBLIC_BASE_URL + '/payments/expire-checkout',
-      iat: now, nbf: now - 1, exp: now + 60, jti: randomUUID(),
-      body: createHash('sha256').update(raw).digest('base64url'),
-    }, { secret: 'fixture-current', algorithm: 'HS256' });
+    const signature = jwt.sign(
+      {
+        iss: 'Upstash',
+        sub: process.env.PUBLIC_BASE_URL + '/payments/expire-checkout',
+        iat: now,
+        nbf: now - 1,
+        exp: now + 60,
+        jti: randomUUID(),
+        body: createHash('sha256').update(raw).digest('base64url'),
+      },
+      { secret: 'fixture-current', algorithm: 'HS256' },
+    );
     const expire = (signed = true) => {
-      const req = request(app.getHttpServer()).post('/payments/expire-checkout')
+      const req = request(app.getHttpServer())
+        .post('/payments/expire-checkout')
         .set('Content-Type', 'application/json');
       if (signed) req.set('Upstash-Signature', signature);
       return req.send(raw);
@@ -503,10 +580,21 @@ describe('Checkout/payment HTTP pipeline (isolated services)', () => {
     await expire(false).expect(403);
     await expire().expect(503);
     const past = new Date(Date.now() - 1000);
-    await db.payment.update({ where: { orderId }, data: { expiryDate: past, nextCheckAt: past } });
+    await db.payment.update({
+      where: { orderId },
+      data: { expiryDate: past, nextCheckAt: past },
+    });
     await Promise.all([expire().expect(200), expire().expect(200)]);
-    expect((await db.order.findUniqueOrThrow({ where: { id: orderId } })).status).toBe('CANCELLED');
-    expect((await db.inventory.findUniqueOrThrow({where: {productId: f.product.id}})).reservedQuantity).toBe(0);
+    expect(
+      (await db.order.findUniqueOrThrow({ where: { id: orderId } })).status,
+    ).toBe('CANCELLED');
+    expect(
+      (
+        await db.inventory.findUniqueOrThrow({
+          where: { productId: f.product.id },
+        })
+      ).reservedQuantity,
+    ).toBe(0);
   });
   it('protects physical stock in concurrent checkouts', async () => {
     const f = await fixture(1, 2);
@@ -523,8 +611,8 @@ describe('Checkout/payment HTTP pipeline (isolated services)', () => {
   });
   it('retains reserved stock after ambiguous upstream creation and permits same-key retry', async () => {
     const f = await fixture();
-    const order = (await f.send().expect(201)).body.data.orderId;
-    const mock = axios.request as jest.Mock;
+    const order = dataOf(await f.send().expect(201)).orderId;
+    const mock = paymentRequests;
     mock.mockRejectedValueOnce(new Error('provider timeout'));
     await auth(
       request(app.getHttpServer()).post('/payments/' + order + '/start'),
@@ -551,7 +639,7 @@ describe('Checkout/payment HTTP pipeline (isolated services)', () => {
     )
       .send(paymentInput)
       .expect(201);
-    expect(retry.body.data.id).toBeDefined();
+    expect(dataOf(retry).id).toBeDefined();
     await auth(
       request(app.getHttpServer()).post('/payments/' + order + '/cancel'),
       f.sub,
@@ -569,10 +657,8 @@ describe('Checkout/payment HTTP pipeline (isolated services)', () => {
   });
   it('does not release stock when cancelling a payment whose creation is uncertain', async () => {
     const f = await fixture();
-    const order = (await f.send().expect(201)).body.data.orderId;
-    (axios.request as jest.Mock).mockRejectedValueOnce(
-      new Error('provider timeout'),
-    );
+    const order = dataOf(await f.send().expect(201)).orderId;
+    paymentRequests.mockRejectedValueOnce(new Error('provider timeout'));
     await auth(
       request(app.getHttpServer()).post('/payments/' + order + '/start'),
       f.sub,
@@ -583,7 +669,7 @@ describe('Checkout/payment HTTP pipeline (isolated services)', () => {
       request(app.getHttpServer()).post('/payments/' + order + '/cancel'),
       f.sub,
     ).expect(200);
-    expect(r.body.data.status).toBe('PENDING');
+    expect(dataOf(r).status).toBe('PENDING');
     expect(
       (
         await db.inventory.findUniqueOrThrow({
@@ -594,7 +680,7 @@ describe('Checkout/payment HTTP pipeline (isolated services)', () => {
   });
   it('preserves checkout address snapshot and enforces a single primary address', async () => {
     const f = await fixture();
-    const order = (await f.send().expect(201)).body.data.orderId;
+    const order = dataOf(await f.send().expect(201)).orderId;
     await auth(
       request(app.getHttpServer()).patch('/addresses/' + f.address.id),
       f.sub,
@@ -606,11 +692,14 @@ describe('Checkout/payment HTTP pipeline (isolated services)', () => {
         .addressSnapshot,
     ).toMatchObject({ address: 'Original street' });
     const {
-      id: _id,
-      createdAt: _createdAt,
-      updatedAt: _updatedAt,
+      id: omittedId,
+      createdAt: omittedCreatedAt,
+      updatedAt: omittedUpdatedAt,
       ...data
     } = f.address;
+    expect(omittedId).toBe(f.address.id);
+    expect(omittedCreatedAt).toBeInstanceOf(Date);
+    expect(omittedUpdatedAt).toBeInstanceOf(Date);
     const second = await db.address.create({
       data: { ...data, isPrimary: false },
     });

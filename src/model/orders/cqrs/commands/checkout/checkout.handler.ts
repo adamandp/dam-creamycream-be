@@ -445,7 +445,7 @@ export class CheckoutOrderHandler implements ICommandHandler<CheckOutCommand> {
     if (!Number.isSafeInteger(weight) || weight > 1000000)
       throw new BadRequestException('Invalid shipment weight');
     try {
-      const res = await axios.post(
+      const res = await axios.post<{ data?: unknown }>(
         this.config
           .getOrThrow<string>('RAJAONGKIR_BASE_URL')
           .replace(/\/$/, '') + '/calculate/domestic-cost',
@@ -466,14 +466,33 @@ export class CheckoutOrderHandler implements ICommandHandler<CheckOutCommand> {
       );
       const rows = res.data?.data;
       if (!Array.isArray(rows)) throw new Error('Invalid shipping quote');
-      const row = rows.find(
-        (r) =>
-          String(r.code).toLowerCase() === shipment.courier.toLowerCase() &&
-          String(r.service).toLowerCase() === shipment.service.toLowerCase(),
+      const candidates: unknown[] = rows;
+      const row = candidates.find(
+        (value): value is { code: string; service: string; cost: unknown } => {
+          if (
+            !value ||
+            typeof value !== 'object' ||
+            !('code' in value) ||
+            !('service' in value) ||
+            !('cost' in value)
+          )
+            return false;
+          return (
+            typeof value.code === 'string' &&
+            typeof value.service === 'string' &&
+            value.code.toLowerCase() === shipment.courier.toLowerCase() &&
+            value.service.toLowerCase() === shipment.service.toLowerCase()
+          );
+        },
       );
-      if (!row || !Number.isSafeInteger(row.cost) || row.cost < 0)
+      if (
+        !row ||
+        typeof row.cost !== 'number' ||
+        !Number.isSafeInteger(row.cost) ||
+        row.cost < 0
+      )
         throw new BadRequestException('Shipping service unavailable');
-      return row.cost as number;
+      return row.cost;
     } catch (e) {
       if (e instanceof BadRequestException) throw e;
       throw new ServiceUnavailableException('Shipping quote unavailable');

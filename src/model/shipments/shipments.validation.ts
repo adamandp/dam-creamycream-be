@@ -54,22 +54,3 @@ export const couriers = [
   { name: 'first' },
   { name: 'star' },
 ];
-
-const ewallet = [{ name: 'Gopay' }, { name: 'Qris' }, { name: 'Shopee Pay' }];
-
-const otc = [{ name: 'Alfamart' }, { name: 'Indomaret' }];
-
-const bank = [
-  { name: 'BCA' },
-  { name: 'BNI' },
-  { name: 'BRI' },
-  { name: 'CIMB' },
-  { name: 'Mandiri' },
-  { name: 'Permata' },
-];
-
-const paymentMethod = [
-  { key: 'ewallet', label: 'E-Wallet', data: ewallet },
-  { key: 'otc', label: 'OTC', data: otc },
-  { key: 'bank', label: 'Bank', data: bank },
-];
