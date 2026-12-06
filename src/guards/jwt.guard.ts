@@ -7,7 +7,7 @@ import {
 } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { JwtService } from '@nestjs/jwt';
-import { Request } from 'express';
+import { Request, type Response } from 'express';
 import { z } from 'zod';
 import { AccountsConfig } from '../config/accounts.config';
 import { PUBLIC } from '../decorators/access.decorator';
@@ -46,11 +46,14 @@ export class JwtGuard implements CanActivate {
     if (!match || match[1].length > 16384) throw new UnauthorizedException();
     let claims: JwtPayload;
     try {
-      const decoded = await this.jwt.verifyAsync(match[1], {
-        publicKey: this.config.publicKey,
-        algorithms: ['RS256'],
-        ignoreExpiration: false,
-      });
+      const decoded = await this.jwt.verifyAsync<Record<string, unknown>>(
+        match[1],
+        {
+          publicKey: this.config.publicKey,
+          algorithms: ['RS256'],
+          ignoreExpiration: false,
+        },
+      );
       claims = claimsSchema.parse(decoded);
       if (
         claims.iat > Math.floor(Date.now() / 1000) ||
@@ -64,7 +67,10 @@ export class JwtGuard implements CanActivate {
     if (claims.must_change_password)
       throw new ForbiddenException('Password change required');
     req.user = claims;
-    context.switchToHttp().getResponse().setHeader('Cache-Control', 'no-store');
+    context
+      .switchToHttp()
+      .getResponse<Response>()
+      .setHeader('Cache-Control', 'no-store');
     return true;
   }
 }

@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { createPublicKey } from 'node:crypto';
+import { createPublicKey, type KeyObject } from 'node:crypto';
 
 @Injectable()
 export class AccountsConfig {
@@ -17,7 +17,7 @@ export class AccountsConfig {
       )
       .replace(/\\n/g, '\n')
       .trim();
-    let key;
+    let key: KeyObject;
     try {
       if (/^-----BEGIN (RSA )?PUBLIC KEY-----/.test(rawKey)) {
         key = createPublicKey(rawKey);
@@ -62,7 +62,9 @@ export class AccountsConfig {
     if (
       Object.values(this.roles).some((v) => !v) ||
       new Set(Object.values(this.roles)).size !== 2 ||
-      Object.values(this.roles).includes('ACCOUNT_ADMIN') ||
+      Object.values(this.roles).some((role) =>
+        ['ACCOUNT_ADMIN', 'GUEST', 'PASSWORD_CHANGE_REQUIRED'].includes(role),
+      ) ||
       !this.origins.length
     )
       throw new Error('Invalid accounts security configuration');

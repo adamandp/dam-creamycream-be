@@ -10,13 +10,14 @@ describe('Accounts public key configuration', () => {
   const der = publicKey
     .export({ type: 'spki', format: 'der' })
     .toString('base64');
-  const config = (key: string) =>
+  const config = (key: string, roleOverrides: Record<string, string> = {}) =>
     new ConfigService({
       ACCESS_TOKEN_PUBLIC_KEY: key,
       ACCOUNTS_SERVICE_URL: 'https://accounts.example.com',
       ROLE_STORE_ADMIN: 'STORE_ADMIN',
       ROLE_CUSTOMER: 'CUSTOMER',
       FRONTEND_ORIGINS: 'https://store.example.com',
+      ...roleOverrides,
     });
   it.each([pem, pem.replace(/\n/g, '\\n'), der])(
     'normalizes supported public key formats',
@@ -30,4 +31,22 @@ describe('Accounts public key configuration', () => {
       'Expected a public RSA key',
     ),
   );
+  it.each(['ACCOUNT_ADMIN', 'GUEST', 'PASSWORD_CHANGE_REQUIRED'])(
+    'rejects reserved non-commerce role %s',
+    (role) => {
+      expect(
+        () => new AccountsConfig(config(pem, { ROLE_CUSTOMER: role })),
+      ).toThrow('Invalid accounts security configuration');
+      expect(
+        () => new AccountsConfig(config(pem, { ROLE_STORE_ADMIN: role })),
+      ).toThrow('Invalid accounts security configuration');
+    },
+  );
+  it('accepts distinct pre-provisioned application role codes', () => {
+    expect(
+      new AccountsConfig(
+        config(pem, { ROLE_CUSTOMER: 'SHOPPER', ROLE_STORE_ADMIN: 'MERCHANT' }),
+      ).roles,
+    ).toEqual({ CUSTOMER: 'SHOPPER', STORE_ADMIN: 'MERCHANT' });
+  });
 });

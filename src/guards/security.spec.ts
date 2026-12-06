@@ -4,10 +4,11 @@ import { JwtModule, JwtService } from '@nestjs/jwt';
 import { Test } from '@nestjs/testing';
 import { generateKeyPairSync, randomUUID } from 'node:crypto';
 import request from 'supertest';
+import type { Server } from 'node:http';
 import { AccountsConfig } from '../config/accounts.config';
 import { Roles, Public, Permissions } from '../decorators/access.decorator';
 import { CurrentUser } from '../decorators/current-user.decorator';
-import { JwtPayload } from '../integrations/accounts/accounts.interface';
+import type { JwtPayload } from '../integrations/accounts/accounts.interface';
 import { JwtGuard } from './jwt.guard';
 import { RolesGuard } from './roles.guard';
 import { PermissionsGuard } from './permissions.guard';
@@ -84,7 +85,9 @@ describe('Accounts JWT and authorization (isolated HTTP)', () => {
   const token = (overrides: Record<string, unknown> = {}, key = privateKey) =>
     jwt.sign(claims(overrides), { privateKey: key, algorithm: 'RS256' });
   const get = (path: string, bearer?: string) => {
-    const req = request(app.getHttpServer()).get('/security-test/' + path);
+    const req = request(app.getHttpServer() as Server).get(
+      '/security-test/' + path,
+    );
     return bearer ? req.set('Authorization', 'Bearer ' + bearer) : req;
   };
   beforeAll(async () => {
@@ -105,7 +108,7 @@ describe('Accounts JWT and authorization (isolated HTTP)', () => {
   });
   it('uses verified sub with no refresh cookie', async () => {
     const response = await get('me', token()).expect(200);
-    expect(response.body.id).toBe(userId);
+    expect(response.body).toEqual({ id: userId });
     expect(response.headers['cache-control']).toBe('no-store');
   });
   it('rejects malformed JWT', async () => {
@@ -143,7 +146,10 @@ describe('Accounts JWT and authorization (isolated HTTP)', () => {
     await get('me', token({ iat: now - 900, exp: now - 1 })).expect(401);
   });
   it('accepts legacy issuer/audience claims signed by the trusted service key', async () => {
-    await get('me', token({ iss: 'legacy-issuer', aud: 'legacy-audience' })).expect(200);
+    await get(
+      'me',
+      token({ iss: 'legacy-issuer', aud: 'legacy-audience' }),
+    ).expect(200);
   });
   it('rejects missing expiry', async () => {
     const payload = claims();
@@ -162,6 +168,23 @@ describe('Accounts JWT and authorization (isolated HTTP)', () => {
   });
   it('rejects unknown role code', async () => {
     await get('me', token({ role: 'ADMIN' })).expect(403);
+  });
+  it.each(['JOBIS', 'GUEST', 'ACCOUNT_ADMIN', 'PASSWORD_CHANGE_REQUIRED'])(
+    'rejects unrelated role %s even when permissions are present',
+    async (role) => {
+      const bearer = token({
+        role,
+        permissions: ['product.read', 'product.write'],
+      });
+      await get('me', bearer).expect(403);
+      await get('permission', bearer).expect(403);
+    },
+  );
+  it('rejects the restricted role emitted by Accounts Service for temporary passwords', async () => {
+    await get(
+      'me',
+      token({ role: 'PASSWORD_CHANGE_REQUIRED', must_change_password: true }),
+    ).expect(403);
   });
   it('rejects user on admin route', async () => {
     await get('admin', token()).expect(403);

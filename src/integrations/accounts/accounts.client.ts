@@ -14,7 +14,10 @@ const profileSchema = z.object({
   name: z.string().nullable(),
   imageUrl: z.string().nullable(),
   isActive: z.boolean(),
+  role: z.string().min(1),
+  isGuest: z.boolean(),
 });
+const profileResponseSchema = z.object({ data: profileSchema });
 @Injectable()
 export class AccountsClient {
   constructor(private readonly config: AccountsConfig) {}
@@ -25,7 +28,7 @@ export class AccountsClient {
     data?: unknown,
   ) {
     try {
-      return await axios.request({
+      return await axios.request<unknown>({
         method,
         url: this.config.baseUrl + path,
         headers,
@@ -40,6 +43,13 @@ export class AccountsClient {
       throw new BadGatewayException('Accounts Service unavailable');
     }
   }
+  private isCommerceAccount(profile: z.infer<typeof profileSchema>): boolean {
+    return (
+      profile.isActive &&
+      !profile.isGuest &&
+      Object.values(this.config.roles).includes(profile.role)
+    );
+  }
   async profile(authorization: string, expectedId: string) {
     const res = await this.call('GET', '/users/me', { authorization });
     if (res.status !== 200)
@@ -47,14 +57,18 @@ export class AccountsClient {
         'Unable to retrieve account profile',
         [401, 403, 404].includes(res.status) ? res.status : 502,
       );
-    const parsed = profileSchema.safeParse(res.data?.data);
+    const parsed = profileResponseSchema.safeParse(res.data);
     if (
       !parsed.success ||
-      parsed.data.id !== expectedId ||
-      !parsed.data.isActive
+      parsed.data.data.id !== expectedId ||
+      !parsed.data.data.isActive
     )
       throw new BadGatewayException('Invalid account profile');
-    return parsed.data;
+    if (!this.isCommerceAccount(parsed.data.data))
+      throw new ForbiddenException(
+        'Account role is not permitted in CreamyCream',
+      );
+    return parsed.data.data;
   }
   async validateTarget(id: string, authorization: string) {
     if (!z.uuid().safeParse(id).success) throw new ForbiddenException();
@@ -64,8 +78,12 @@ export class AccountsClient {
         'Unable to validate target account',
         [401, 403, 404].includes(res.status) ? res.status : 502,
       );
-    const result = profileSchema.safeParse(res.data?.data);
-    if (!result.success || result.data.id !== id || !result.data.isActive)
+    const result = profileResponseSchema.safeParse(res.data);
+    if (
+      !result.success ||
+      result.data.data.id !== id ||
+      !this.isCommerceAccount(result.data.data)
+    )
       throw new ForbiddenException('Invalid target account');
   }
 }
