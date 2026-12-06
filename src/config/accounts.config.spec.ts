@@ -42,6 +42,14 @@ describe('Accounts public key configuration', () => {
       ).toThrow('Invalid accounts security configuration');
     },
   );
+  it.each(['customer', 'INVALID ROLE', 'A'.repeat(31), ''])(
+    'rejects malformed application role %s',
+    (role) => {
+      expect(
+        () => new AccountsConfig(config(pem, { ROLE_CUSTOMER: role })),
+      ).toThrow('Invalid accounts security configuration');
+    },
+  );
   it('accepts distinct pre-provisioned application role codes', () => {
     expect(
       new AccountsConfig(

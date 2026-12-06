@@ -4,7 +4,6 @@ import { ModulesContainer } from '@nestjs/core';
 import { SwaggerModule } from '@nestjs/swagger';
 import type {
   OperationObject,
-  ParameterObject,
   RequestBodyObject,
   SchemaObject,
 } from '@nestjs/swagger';
@@ -208,7 +207,7 @@ export function buildOpenApiDocument(app: INestApplication) {
 
         for (const param of op.parameters ?? []) {
           if ('$ref' in param) continue;
-          const parameter = param as ParameterObject;
+          const parameter = param;
           // Every path parameter except this legacy product-discounts route
           // is validated with ParseUUIDPipe in the controller.
           if (

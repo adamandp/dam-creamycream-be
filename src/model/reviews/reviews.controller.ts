@@ -45,6 +45,7 @@ export class ReviewsController {
     const profile = await this.accounts.profile(
       req.headers.authorization!,
       actor.sub,
+      actor.role,
     );
     return this.reviewsService.create(body, actor, profile);
   }

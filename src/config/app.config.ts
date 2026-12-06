@@ -14,15 +14,14 @@ export function configureApp(
   options: { shutdownHooks?: boolean } = {},
 ) {
   const documentFactory = () => buildOpenApiDocument(app);
+  const expressApp = app.getHttpAdapter().getInstance();
   // An explicit document filename avoids trailing-slash normalization by proxies
   // and scopes browser Basic credentials to the docs directory, not the API root.
-  app
-    .getHttpAdapter()
-    .get('/docs', (req: Request, res: Response, next: NextFunction) => {
-      if (req.path.endsWith('/')) return next();
-      res.setHeader('Cache-Control', 'no-store');
-      res.redirect(303, 'docs/index.html');
-    });
+  expressApp.get('/docs', (req: Request, res: Response, next: NextFunction) => {
+    if (req.path.endsWith('/')) return next();
+    res.setHeader('Cache-Control', 'no-store');
+    res.redirect(303, 'docs/index.html');
+  });
   if (process.env.NODE_ENV === 'production') {
     const expected = Buffer.from(
       (process.env.DOCS_USERNAME ?? '') +
@@ -53,12 +52,10 @@ export function configureApp(
       },
     );
   }
-  app
-    .getHttpAdapter()
-    .get('/docs/index.html', (_req: Request, res: Response) => {
-      res.type('html').send(`<!doctype html>
+  expressApp.get('/docs/index.html', (_req: Request, res: Response) => {
+    res.type('html').send(`<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Creamy Cream API Documentation</title><link rel="stylesheet" href="./swagger-ui.css"><link rel="icon" href="./favicon-32x32.png"></head><body><div id="swagger-ui"></div><script src="./swagger-ui-bundle.js"></script><script src="./swagger-ui-standalone-preset.js"></script><script src="./swagger-ui-init.js"></script></body></html>`);
-    });
+  });
   // Explicit paths make these assets visible to the serverless file tracer.
   const assets = [
     ['swagger-ui.css', require.resolve('swagger-ui-dist/swagger-ui.css')],
@@ -74,16 +71,14 @@ export function configureApp(
     ['favicon-16x16.png', require.resolve('swagger-ui-dist/favicon-16x16.png')],
   ];
   for (const [name, file] of assets) {
-    app
-      .getHttpAdapter()
-      .get(
-        '/docs/' + name,
-        (_req: Request, res: Response, next: NextFunction) => {
-          res.sendFile(file, (error) => {
-            if (error) next(error);
-          });
-        },
-      );
+    expressApp.get(
+      '/docs/' + name,
+      (_req: Request, res: Response, next: NextFunction) => {
+        res.sendFile(file, (error) => {
+          if (error) next(error);
+        });
+      },
+    );
   }
   if (process.env.VERCEL) {
     console.info(

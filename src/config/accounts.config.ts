@@ -60,7 +60,7 @@ export class AccountsConfig {
       .map((v) => v.trim())
       .filter(Boolean);
     if (
-      Object.values(this.roles).some((v) => !v) ||
+      Object.values(this.roles).some((v) => !/^[A-Z0-9_]{1,30}$/.test(v)) ||
       new Set(Object.values(this.roles)).size !== 2 ||
       Object.values(this.roles).some((role) =>
         ['ACCOUNT_ADMIN', 'GUEST', 'PASSWORD_CHANGE_REQUIRED'].includes(role),

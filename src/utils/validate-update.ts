@@ -1,17 +1,21 @@
 import { BadRequestException } from '@nestjs/common';
 
-export const validateUpdate = <T extends Record<string, any>>(
+export const validateUpdate = <T extends object>(
   newData: T,
   oldData: Partial<{ [K in keyof T]: T[K] | null }>,
 ) => {
   oldData = oldData ?? {};
 
   const updatedFields = Object.fromEntries(
-    Object.entries(newData).filter(([key, value]) => oldData?.[key] !== value),
+    Object.entries(newData).filter(
+      ([key, value]: [string, unknown]) => oldData[key as keyof T] !== value,
+    ),
   );
 
   const sameFields = Object.fromEntries(
-    Object.entries(newData).filter(([key, value]) => oldData?.[key] === value),
+    Object.entries(newData).filter(
+      ([key, value]: [string, unknown]) => oldData[key as keyof T] === value,
+    ),
   );
 
   if (Object.keys(updatedFields).length === 0)
@@ -24,5 +28,6 @@ export const validateUpdate = <T extends Record<string, any>>(
       `📭 No changes detected in ${Object.keys(sameFields).join(', ')} fields. Everything’s already up to date!`,
     );
 
-  return updatedFields;
+  // All requested fields are changed after the checks above.
+  return { ...newData };
 };

@@ -16,6 +16,7 @@ const profileSchema = z.object({
   isActive: z.boolean(),
   role: z.string().min(1),
   isGuest: z.boolean(),
+  mustChangePassword: z.boolean(),
 });
 const profileResponseSchema = z.object({ data: profileSchema });
 @Injectable()
@@ -50,7 +51,11 @@ export class AccountsClient {
       Object.values(this.config.roles).includes(profile.role)
     );
   }
-  async profile(authorization: string, expectedId: string) {
+  async profile(
+    authorization: string,
+    expectedId: string,
+    expectedRole: string,
+  ) {
     const res = await this.call('GET', '/users/me', { authorization });
     if (res.status !== 200)
       throw new HttpException(
@@ -64,9 +69,13 @@ export class AccountsClient {
       !parsed.data.data.isActive
     )
       throw new BadGatewayException('Invalid account profile');
-    if (!this.isCommerceAccount(parsed.data.data))
+    if (
+      !this.isCommerceAccount(parsed.data.data) ||
+      parsed.data.data.role !== expectedRole ||
+      parsed.data.data.mustChangePassword
+    )
       throw new ForbiddenException(
-        'Account role is not permitted in CreamyCream',
+        'Account role or password state is not permitted in CreamyCream',
       );
     return parsed.data.data;
   }

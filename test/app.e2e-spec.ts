@@ -323,7 +323,9 @@ describe('Checkout/payment HTTP pipeline (isolated services)', () => {
         expect.objectContaining({ name: 'Idempotency-Key', required: true }),
       ]),
     );
-    expect(spec.paths['/payments/webhook']?.post?.security).toEqual([{ paymentWebhookSignature: [] }]);
+    expect(spec.paths['/payments/webhook']?.post?.security).toEqual([
+      { paymentWebhookSignature: [] },
+    ]);
     for (const path of ['/payments/expire-checkout', '/payments/reconcile']) {
       expect(spec.paths[path]?.post?.parameters).toEqual(
         expect.arrayContaining([

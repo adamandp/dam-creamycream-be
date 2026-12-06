@@ -20,6 +20,7 @@ describe('Accounts Service application role compatibility', () => {
     isActive: true,
     role: roles.CUSTOMER,
     isGuest: false,
+    mustChangePassword: false,
   };
   function respond(data: unknown, status = 200) {
     const response: AxiosResponse<unknown> = {
@@ -36,7 +37,7 @@ describe('Accounts Service application role compatibility', () => {
     'accepts configured role %s for profile and assignment',
     async (role) => {
       const mock = respond({ ...profile, role });
-      await expect(client.profile(bearer, id)).resolves.toMatchObject({
+      await expect(client.profile(bearer, id, role)).resolves.toMatchObject({
         id,
         role,
       });
@@ -58,7 +59,9 @@ describe('Accounts Service application role compatibility', () => {
       await expect(client.validateTarget(id, bearer)).rejects.toMatchObject({
         status: 403,
       });
-      await expect(client.profile(bearer, id)).rejects.toMatchObject({
+      await expect(
+        client.profile(bearer, id, roles.CUSTOMER),
+      ).rejects.toMatchObject({
         status: 403,
       });
     },
@@ -68,6 +71,25 @@ describe('Accounts Service application role compatibility', () => {
     await expect(client.validateTarget(id, bearer)).rejects.toMatchObject({
       status: 403,
     });
+  });
+  it('rejects a live role change even between allowed roles', async () => {
+    respond({ ...profile, role: roles.STORE_ADMIN });
+    await expect(
+      client.profile(bearer, id, roles.CUSTOMER),
+    ).rejects.toMatchObject({ status: 403 });
+  });
+  it('rejects a restricted actor but permits assignment to a provisioned account', async () => {
+    respond({ ...profile, mustChangePassword: true });
+    await expect(
+      client.profile(bearer, id, roles.CUSTOMER),
+    ).rejects.toMatchObject({ status: 403 });
+    await expect(client.validateTarget(id, bearer)).resolves.toBeUndefined();
+  });
+  it('requires current password state in account responses', async () => {
+    respond({ ...profile, mustChangePassword: undefined });
+    await expect(
+      client.profile(bearer, id, roles.CUSTOMER),
+    ).rejects.toMatchObject({ status: 502 });
   });
   it('rejects inactive or mismatched account', async () => {
     respond({ ...profile, isActive: false });

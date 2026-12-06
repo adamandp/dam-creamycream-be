@@ -1,6 +1,6 @@
 # Creamy Cream — Commerce Backend
 
-NestJS business API for the Creamy Cream learning project. Authentication is provided by Accounts Service; payments use the centralized Payment Service.
+NestJS business API for the Creamy Cream learning project. Authentication is provided by the independent CreamyCream Accounts Service instance; payments use the centralized Payment Service.
 
 ## Documentation
 

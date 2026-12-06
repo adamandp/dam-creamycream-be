@@ -1,6 +1,6 @@
 # API documentation
 
-This is the business API for Creamy Cream, not an identity provider. All paths are relative to the deployed commerce API base URL. The frontend signs in directly at Accounts Service (currently https://as-creamy-cream.vercel.app/api).
+This is the business API for Creamy Cream, not an identity provider. All paths are relative to the deployed commerce API base URL. The frontend signs in directly at Accounts Service (currently https://dam-creamycream.vercel.app/accounts-service).
 
 - [Complete endpoint reference](endpoints.md) — generated from every controller, including role requirements and DTO names.
 - [Checkout and Midtrans contract](checkout-payments.md) — request/response examples and status transitions.
@@ -9,7 +9,7 @@ This is the business API for Creamy Cream, not an identity provider. All paths a
 
 ## Authentication
 
-Customer: POST /auth/login/customer on Accounts Service. Store admin: POST /auth/login/store-admin on Accounts Service. Accounts Service also owns registration, refresh, logout, profile, password, sessions and OAuth.
+Use POST /auth/login on the dedicated CreamyCream Accounts Service with username, password, and the configured role code (CUSTOMER or STORE_ADMIN by default). Public registration requires an explicit eligible role. Accounts Service also owns registration, refresh, logout, profile, password, sessions and OAuth.
 
 Call commerce API with Authorization: Bearer <access token>. Do not send refresh cookies, passwords, private keys or role overrides to commerce. Its guards verify signature (RS256), expiry, issued-at, token type, UUID claims, forced-password-change flag and exact role codes. ACCOUNT_ADMIN does not have store access.
 
